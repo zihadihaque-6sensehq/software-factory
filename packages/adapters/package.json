@@ -10,6 +10,13 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@factory/core": "workspace:*"
+    "@factory/core": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "postgres": "^4.3.0"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "^12.2.3",
+    "drizzle-kit": "^0.31.11",
+    "testcontainers": "^12.2.3"
   }
 }
