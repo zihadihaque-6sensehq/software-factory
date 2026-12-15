@@ -103,6 +103,10 @@ export type { CommandArg, CommandRule } from './agent/permissions.js';
 export { workspaceTools } from './agent/tools.js';
 export type { WorkspaceContext } from './agent/tools.js';
 export { compactMessages, truncateMiddle } from './agent/truncate.js';
+export { findSecrets, redactSecrets } from './security/secrets.js';
+export { assertPushable, workBranch } from './scm/branch.js';
+export { DiffGuardError, assertDiffAllowed } from './scm/guards.js';
+export type { DiffPolicy } from './scm/guards.js';
 
 export { renderStateMachine } from './orchestrator/render.js';
 export { RUN_EVENTS, TRANSITIONS, findEdge } from './orchestrator/table.js';
