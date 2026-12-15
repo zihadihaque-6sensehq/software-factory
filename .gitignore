@@ -4,5 +4,5 @@ coverage
 .env
 *.log
 .DS_Store
-artifacts/
+/artifacts/
 .pnpm-store
