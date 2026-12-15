@@ -57,3 +57,39 @@ export type {
 } from './domain/types.js';
 
 export type { FactoryStore, IssuePatch } from './ports/repository.js';
+export type { Clock } from './ports/clock.js';
+export type { LogFields, Logger } from './ports/logger.js';
+export type {
+  LlmChatRequest,
+  LlmChatResponse,
+  LlmClient,
+  LlmMessage,
+  LlmStopReason,
+  LlmToolCall,
+  LlmToolSchema,
+  LlmUsage,
+} from './ports/llm.js';
+export type { ExecOptions, ExecResult, Sandbox, SandboxStart } from './ports/sandbox.js';
+export { commentMarker, upsertMarkedComment } from './ports/jira.js';
+export type {
+  JiraAttachment,
+  JiraComment,
+  JiraIssue,
+  JiraPort,
+  JiraTransitionResult,
+} from './ports/jira.js';
+export type { DiffFile, DiffStat, PullRequestRef, ScmPort } from './ports/scm.js';
+export type { ArtifactRef, ArtifactStore } from './ports/artifacts.js';
+export type { RunJob, RunJobName, RunQueue } from './ports/queue.js';
+export type { Metrics } from './ports/metrics.js';
+
+export { renderStateMachine } from './orchestrator/render.js';
+export { RUN_EVENTS, TRANSITIONS, findEdge } from './orchestrator/table.js';
+export type { RunEventName, SideEffect, TransitionEdge } from './orchestrator/table.js';
+export { planTransition, transition } from './orchestrator/transition.js';
+export type {
+  PlannedTransition,
+  TransitionEvent,
+  TransitionResult,
+  TransitionStore,
+} from './orchestrator/transition.js';
