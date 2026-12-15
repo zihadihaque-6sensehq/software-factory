@@ -265,6 +265,15 @@ export class DrizzleFactoryStore implements FactoryStore {
     return rows[0]?.count ?? 0;
   }
 
+  async listRunsInStates(states: readonly Run['state'][]): Promise<Run[]> {
+    if (states.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(runs)
+      .where(inArray(runs.state, [...states]));
+    return rows.map(mapRun);
+  }
+
   async listStuckRuns(now: Date): Promise<Run[]> {
     const rows = await this.db
       .select()

@@ -136,6 +136,11 @@ export class MemoryFactoryStore implements FactoryStore {
     }).length;
   }
 
+  async listRunsInStates(states: readonly Run['state'][]): Promise<Run[]> {
+    const allowed = new Set<string>(states);
+    return [...this.runs.values()].filter((run) => allowed.has(run.state)).map(clone);
+  }
+
   async listStuckRuns(now: Date): Promise<Run[]> {
     return [...this.runs.values()]
       .filter(

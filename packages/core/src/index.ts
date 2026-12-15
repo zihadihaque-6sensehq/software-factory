@@ -111,6 +111,9 @@ export type { DiffPolicy } from './scm/guards.js';
 export { renderStateMachine } from './orchestrator/render.js';
 export { RUN_EVENTS, TRANSITIONS, findEdge } from './orchestrator/table.js';
 export type { RunEventName, SideEffect, TransitionEdge } from './orchestrator/table.js';
+export { applyFollowUp } from './orchestrator/follow-up.js';
+export { driveRun } from './orchestrator/drive.js';
+export type { DriveDeps } from './orchestrator/drive.js';
 export { planTransition, transition } from './orchestrator/transition.js';
 export type {
   PlannedTransition,
@@ -118,3 +121,16 @@ export type {
   TransitionResult,
   TransitionStore,
 } from './orchestrator/transition.js';
+
+export { classifyJiraEvent, WEBHOOK_KINDS } from './intake/classify.js';
+export type { ClassifyInput, WebhookKind } from './intake/classify.js';
+export { acceptWebhook } from './intake/accept.js';
+export type { AcceptedWebhook } from './intake/accept.js';
+export { signBody, verifySignature } from './intake/signature.js';
+export { formatDoctor, runDoctor } from './doctor/doctor.js';
+export type { DoctorCheck } from './doctor/doctor.js';
+export { envSchema, projectSchema, projectsFileSchema } from './config/schema.js';
+export type { FactoryEnv, ProjectConfig, ProjectsFile } from './config/schema.js';
+export { RateLimiter } from './security/rate-limit.js';
+export { gateAction, processRunJob, sweepStuckRuns } from './worker/process.js';
+export type { RunJobHandler } from './worker/process.js';

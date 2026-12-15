@@ -1,4 +1,12 @@
-import { Budget, runAgent, type LlmClient, type Logger, type ModelPrice } from '@factory/core';
+import {
+  Budget,
+  formatDoctor,
+  runAgent,
+  runDoctor,
+  type LlmClient,
+  type Logger,
+  type ModelPrice,
+} from '@factory/core';
 
 export interface CliIo {
   stdout: (text: string) => void;
@@ -11,6 +19,7 @@ export interface CliDeps {
   prices: Readonly<Record<string, ModelPrice>>;
   model: string;
   now?: () => number;
+  probes?: Record<string, () => Promise<void>>;
 }
 
 export async function runFactoryCli(
@@ -24,8 +33,18 @@ export async function runFactoryCli(
     return 0;
   }
   if (command === 'doctor') {
-    io.stderr('factory doctor is not wired yet\n');
-    return 1;
+    const report = await runDoctor(
+      deps.probes ?? {
+        env: async () => {
+          throw new Error(
+            'set DATABASE_URL, REDIS_URL, ADMIN_API_TOKEN, PUBLIC_BASE_URL, and JIRA_WEBHOOK_SECRET',
+          );
+        },
+      },
+    );
+    const text = formatDoctor(report);
+    (report.ok ? io.stdout : io.stderr)(`${text}\n`);
+    return report.ok ? 0 : 1;
   }
   if (command !== 'run') {
     io.stderr(`unknown command ${command}\n`);

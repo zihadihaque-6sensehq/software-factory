@@ -57,4 +57,25 @@ describe('factory cli', () => {
     expect(code).toBe(1);
     expect(errors.join('')).toContain('missing --task');
   });
+
+  it('fails doctor when a required check is missing', async () => {
+    const errors: string[] = [];
+    const code = await runFactoryCli(
+      ['doctor'],
+      { stdout: () => {}, stderr: (text) => errors.push(text) },
+      {
+        llm: llm(''),
+        logger,
+        prices: {},
+        model: '',
+        probes: {
+          database: async () => {
+            throw new Error('set DATABASE_URL');
+          },
+        },
+      },
+    );
+    expect(code).toBe(1);
+    expect(errors.join('')).toContain('FAIL database: set DATABASE_URL');
+  });
 });

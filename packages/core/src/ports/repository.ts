@@ -37,6 +37,7 @@ export interface FactoryStore {
   countActiveRunsForProject(jiraProject: string): Promise<number>;
   countRunsForProjectSince(jiraProject: string, since: Date): Promise<number>;
   listStuckRuns(now: Date): Promise<Run[]>;
+  listRunsInStates(states: readonly RunState[]): Promise<Run[]>;
   setLock(runId: string, lockedBy: string, lockExpiresAt: Date): Promise<void>;
   clearLock(runId: string, lockedBy: string): Promise<void>;
   requestCancel(runId: string): Promise<void>;
