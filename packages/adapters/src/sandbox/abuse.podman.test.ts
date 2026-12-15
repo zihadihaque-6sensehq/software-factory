@@ -47,7 +47,10 @@ describe('podman abuse', () => {
         ],
         { timeoutMs: 5_000, maxOutputBytes: 10_000 },
       );
-      const alive = await sandbox.exec(['echo', 'alive'], { timeoutMs: 5_000, maxOutputBytes: 1_000 });
+      const alive = await sandbox.exec(['echo', 'alive'], {
+        timeoutMs: 5_000,
+        maxOutputBytes: 1_000,
+      });
       expect(alive.stdout).toContain('alive');
     } finally {
       await sandbox.destroy();

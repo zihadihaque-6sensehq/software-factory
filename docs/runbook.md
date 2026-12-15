@@ -1,0 +1,11 @@
+# Runbook
+
+Logs include `runId`, `issueKey`, and `stage`. Metrics are on `GET /metrics`. `GET /healthz` is open. `/metrics` and `/runs` require `Authorization: Bearer $ADMIN_API_TOKEN`.
+
+A run stuck in a `*_RUNNING` state with an expired lock is queued again by the sweeper. `POST /runs/:id/resume` does the same for one run. `POST /runs/:id/cancel` sets the cancel flag; the worker stops at the next loop and moves the run to `CANCELLED`.
+
+`SIGTERM` aborts the worker signal, asks the active run to cancel, and closes the BullMQ worker after the current lock is released. A job that throws stays in Redis until BullMQ retries it. The run state in Postgres is the checkpoint: the next delivery calls `driveRun` again from that state.
+
+Gate reminders use `gate_reminder_days`. After `gate_stale_days` the run becomes `STALE`. `STALE` is still the active run and does not approve anything by itself. A later human event can resume it.
+
+If doctor fails after a config change, the process exits before it listens. Read the `FAIL` line, set the value, and start again.
