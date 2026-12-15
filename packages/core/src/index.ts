@@ -83,6 +83,27 @@ export type { ArtifactRef, ArtifactStore } from './ports/artifacts.js';
 export type { RunJob, RunJobName, RunQueue } from './ports/queue.js';
 export type { Metrics } from './ports/metrics.js';
 
+export { Budget, costUsd } from './agent/budget.js';
+export type { BudgetLimitsInput, ModelPrice } from './agent/budget.js';
+export { runAgent } from './agent/loop.js';
+export type {
+  AgentResult,
+  AgentStopReason,
+  RunAgentConfig,
+  Tool,
+  ToolContext,
+} from './agent/loop.js';
+export {
+  PermissionError,
+  assertCommandAllowed,
+  globMatch,
+  resolveSafePath,
+} from './agent/permissions.js';
+export type { CommandArg, CommandRule } from './agent/permissions.js';
+export { workspaceTools } from './agent/tools.js';
+export type { WorkspaceContext } from './agent/tools.js';
+export { compactMessages, truncateMiddle } from './agent/truncate.js';
+
 export { renderStateMachine } from './orchestrator/render.js';
 export { RUN_EVENTS, TRANSITIONS, findEdge } from './orchestrator/table.js';
 export type { RunEventName, SideEffect, TransitionEdge } from './orchestrator/table.js';
