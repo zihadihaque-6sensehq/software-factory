@@ -1,5 +1,6 @@
 export { packageName } from './name.js';
 export { createDb } from './db/client.js';
+export { migrateDb } from './db/migrate.js';
 export { DrizzleFactoryStore } from './db/repositories.js';
 export { doctorProbes, loadPricing, loadProjects, parseEnv } from './config/load.js';
 export { createBullQueue } from './queue/bull.js';

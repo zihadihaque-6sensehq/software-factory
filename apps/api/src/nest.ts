@@ -74,7 +74,8 @@ export async function bootNest(
   if (!report.ok) return { failed: formatDoctor(report) };
   active = deps;
   const app = await NestFactory.create(AppModule, { rawBody: true, logger: false });
-  await app.listen(port, '127.0.0.1');
+  const host = process.env.HOST?.trim() || '127.0.0.1';
+  await app.listen(port, host);
   const url = await app.getUrl();
   return { url, close: () => app.close() };
 }
