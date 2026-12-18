@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
+  bigint,
   boolean,
   check,
   index,
@@ -95,6 +96,11 @@ export const runEvents = pgTable(
       .notNull()
       .default(sql`'{}'::jsonb`),
     actor: text('actor').notNull(),
+    eventType: text('event_type'),
+    stage: text('stage'),
+    position: bigint('position', { mode: 'number' })
+      .notNull()
+      .default(sql`nextval('run_events_position_seq')`),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -156,7 +162,75 @@ export const feedback = pgTable(
     decision: text('decision').notNull(),
     comment: text('comment').notNull(),
     actor: text('actor').notNull(),
+    specVersion: integer('spec_version'),
+    specSha256: text('spec_sha256'),
+    externalEventId: text('external_event_id'),
     ...timestamps,
   },
   (t) => [index('feedback_run_id_idx').on(t.runId)],
+);
+
+export const contextSnapshots = pgTable(
+  'context_snapshots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id),
+    issueId: uuid('issue_id')
+      .notNull()
+      .references(() => issues.id),
+    stage: text('stage').notNull(),
+    attempt: integer('attempt').notNull(),
+    inputArtifactIds: jsonb('input_artifact_ids')
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    specVersion: integer('spec_version'),
+    specSha256: text('spec_sha256'),
+    repositoryCommit: text('repository_commit'),
+    knowledgeVersion: text('knowledge_version'),
+    promptVersion: text('prompt_version').notNull(),
+    model: text('model'),
+    modelConfig: jsonb('model_config')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('context_snapshots_run_stage_attempt_unique').on(t.runId, t.stage, t.attempt),
+    index('context_snapshots_issue_id_idx').on(t.issueId),
+  ],
+);
+
+export const projectKnowledge = pgTable(
+  'project_knowledge',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectKey: text('project_key').notNull(),
+    slug: text('slug').notNull(),
+    source: text('source').notNull(),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('project_knowledge_project_slug_unique').on(t.projectKey, t.slug)],
+);
+
+export const projectKnowledgeVersions = pgTable(
+  'project_knowledge_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    knowledgeId: uuid('knowledge_id')
+      .notNull()
+      .references(() => projectKnowledge.id),
+    version: integer('version').notNull(),
+    title: text('title').notNull(),
+    content: text('content').notNull(),
+    contentSha256: text('content_sha256').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('project_knowledge_versions_knowledge_version_unique').on(t.knowledgeId, t.version),
+    check('project_knowledge_content_len', sql`char_length(${t.content}) between 1 and 20000`),
+  ],
 );

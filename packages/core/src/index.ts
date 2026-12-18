@@ -43,13 +43,18 @@ export type {
   Artifact,
   AttemptCounts,
   BudgetLimits,
+  ContextSnapshot,
   Feedback,
   Issue,
   NewArtifact,
+  NewContextSnapshot,
   NewFeedback,
   NewIssue,
+  NewProjectKnowledge,
   NewRun,
+  NewRunEvent,
   NewWebhookEvent,
+  ProjectKnowledge,
   Run,
   RunEvent,
   TransitionWrite,
@@ -121,6 +126,30 @@ export type {
   TransitionResult,
   TransitionStore,
 } from './orchestrator/transition.js';
+
+export { sha256 } from './context/hash.js';
+export { canonicalEvent, orderByPosition, payloadReason, payloadSpecs } from './context/events.js';
+export { approvalAuthorizes, authorizedSpec, rejectedSpec } from './context/approval.js';
+export { PROMPT_VERSION, knowledgeVersion, stageAttempt } from './context/types.js';
+export type { StageContext, ArtifactView, KnowledgeView } from './context/types.js';
+export {
+  assembleContext,
+  createContextSnapshot,
+  getPreviousAttemptSummary,
+  getProjectKnowledge,
+  retrieveArtifacts,
+  validateContext,
+} from './context/assemble.js';
+export { openStage } from './context/open.js';
+export type { OpenStageDeps, StageBlock } from './context/open.js';
+export {
+  buildBuildPrompt,
+  buildPullRequestBody,
+  buildSpecPrompt,
+  buildTestPrompt,
+  requirementIds,
+  snapshotDescription,
+} from './context/prompts.js';
 
 export { classifyJiraEvent, WEBHOOK_KINDS } from './intake/classify.js';
 export type { ClassifyInput, WebhookKind } from './intake/classify.js';

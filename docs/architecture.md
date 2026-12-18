@@ -15,3 +15,5 @@ flowchart LR
 ```
 
 `transition(run, event)` is the only state change. It writes the run and a `run_events` row in one transaction. Side effects run after commit. One issue can have one run that is not `DONE`, `CLOSED`, `CANCELLED`, or `FAILED`. `STALE` stays in that active set so a later Jira event can resume it.
+
+Each stage calls `openStage` before it calls the model. That loads a `StageContext` from Postgres and the artifact store: the Jira input snapshot, the approved specification and its hash, project knowledge for that Jira project, and prior stage outputs. The snapshot row records the attempt. The model does not receive another ticket's artifacts or another project's knowledge. See `docs/context.md`.

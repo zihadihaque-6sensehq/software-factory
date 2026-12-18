@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { LlmChatRequest, LlmChatResponse, LlmClient, Logger, Sandbox } from '../index.js';
 import { Budget } from './budget.js';
 import { runAgent, type Tool } from './loop.js';
-import { truncateMiddle } from './truncate.js';
+import { compactMessages, truncateMiddle } from './truncate.js';
 import { workspaceTools } from './tools.js';
 
 class ScriptedLlm implements LlmClient {
@@ -127,7 +127,7 @@ describe('agent loop', () => {
       now: () => 0,
       startedAt: 0,
     });
-    expect(looped.error).toBe('loop_detected');
+    expect(looped.error?.startsWith('loop_detected:echo')).toBe(true);
 
     const malformed = new ScriptedLlm([
       response({ text: '', toolCalls: [{ id: '1', name: 'echo', arguments: {} }] }),
@@ -251,6 +251,20 @@ describe('agent loop', () => {
     const clipped = truncateMiddle('a'.repeat(100), 40);
     expect(clipped.truncated).toBe(true);
     expect(clipped.text).toContain('truncated');
+    const compacted = compactMessages(
+      [
+        { role: 'user', content: 'task' },
+        ...Array.from({ length: 8 }, (_, index) => ({
+          role: 'user' as const,
+          content: `result-${index}`,
+          toolCallId: String(index),
+        })),
+      ],
+      4,
+    );
+    expect(compacted[0]?.content).toBe('task');
+    expect(compacted.at(-1)?.content).toBe('result-7');
+    expect(compacted.some((message) => message.content.includes('omitted'))).toBe(true);
   });
 
   it('retries a retryable llm failure once', async () => {

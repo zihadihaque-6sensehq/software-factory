@@ -1,3 +1,4 @@
+import { canonicalEvent, payloadRecord } from '../context/events.js';
 import { FactoryError, IllegalTransitionError } from '../domain/errors.js';
 import type { RunState } from '../domain/states.js';
 import type { Run, TransitionWrite } from '../domain/types.js';
@@ -51,6 +52,12 @@ export async function transition(
   store: TransitionStore,
 ): Promise<TransitionResult> {
   const planned = planTransition(run, event);
+  const payload = {
+    ...payloadRecord(event.payload),
+    ...(event.reason ? { reason: event.reason } : {}),
+    ...(event.target ? { target: event.target } : {}),
+  };
+  const named = canonicalEvent(event.type, payload);
   const saved = await store.commitTransition({
     runId: run.id,
     fromState: run.state,
@@ -58,7 +65,9 @@ export async function transition(
     stateReason: planned.stateReason,
     actor: event.actor,
     kind: event.type,
-    payload: { ...(event.payload ?? {}), ...(event.target ? { target: event.target } : {}) },
+    eventType: named.eventType,
+    stage: named.stage,
+    payload,
   });
   return { run: saved, sideEffects: planned.sideEffects };
 }

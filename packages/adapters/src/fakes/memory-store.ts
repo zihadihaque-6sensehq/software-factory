@@ -2,20 +2,28 @@ import {
   ActiveRunExistsError,
   ConcurrentModificationError,
   DuplicateIssueError,
+  FactoryError,
   NotFoundError,
   RUNNING_STATES,
+  canonicalEvent,
   isTerminal,
+  sha256,
   type Artifact,
   type BudgetLimits,
+  type ContextSnapshot,
   type FactoryStore,
   type Feedback,
   type Issue,
   type IssuePatch,
   type NewArtifact,
+  type NewContextSnapshot,
   type NewFeedback,
   type NewIssue,
+  type NewProjectKnowledge,
   type NewRun,
+  type NewRunEvent,
   type NewWebhookEvent,
+  type ProjectKnowledge,
   type Run,
   type RunEvent,
   type TransitionWrite,
@@ -34,6 +42,9 @@ export class MemoryFactoryStore implements FactoryStore {
   readonly artifacts: Artifact[] = [];
   readonly webhooks: WebhookEvent[] = [];
   readonly feedback: Feedback[] = [];
+  readonly snapshots: ContextSnapshot[] = [];
+  readonly knowledge: ProjectKnowledge[] = [];
+  private position = 0;
 
   async insertIssue(input: NewIssue): Promise<Issue> {
     if ([...this.issues.values()].some((issue) => issue.jiraKey === input.jiraKey)) {
@@ -103,6 +114,16 @@ export class MemoryFactoryStore implements FactoryStore {
       updatedAt: now,
     };
     this.runs.set(run.id, run);
+    this.pushEvent({
+      runId: run.id,
+      kind: 'run_created',
+      eventType: 'RUN_CREATED',
+      stage: 'RECEIVED',
+      fromState: null,
+      toState: run.state,
+      payload: { type: run.type, parentRunId: run.parentRunId },
+      actor: 'system',
+    });
     return clone(run);
   }
 
@@ -205,21 +226,25 @@ export class MemoryFactoryStore implements FactoryStore {
     if (isTerminal(input.toState)) run.finishedAt = now;
     else if (input.patch?.finishedAt) run.finishedAt = input.patch.finishedAt;
     run.updatedAt = now;
-    this.events.push({
-      id: randomUUID(),
+    const named = canonicalEvent(input.kind, input.payload);
+    this.pushEvent({
       runId: run.id,
       kind: input.kind,
+      eventType: input.eventType ?? named.eventType,
+      stage: input.stage ?? named.stage,
       fromState: input.fromState,
       toState: input.toState,
       payload: input.payload ?? {},
       actor: input.actor,
-      createdAt: now,
     });
     return clone(run);
   }
 
   async listEvents(runId: string): Promise<RunEvent[]> {
-    return this.events.filter((event) => event.runId === runId).map(clone);
+    return this.events
+      .filter((event) => event.runId === runId)
+      .sort((left, right) => left.position - right.position)
+      .map(clone);
   }
 
   async insertArtifact(input: NewArtifact): Promise<Artifact> {
@@ -234,6 +259,14 @@ export class MemoryFactoryStore implements FactoryStore {
       .filter(
         (artifact) =>
           artifact.issueId === issueId && (kind === undefined || artifact.kind === kind),
+      )
+      .map(clone);
+  }
+
+  async listArtifactsByRun(runId: string, kind?: Artifact['kind']): Promise<Artifact[]> {
+    return this.artifacts
+      .filter(
+        (artifact) => artifact.runId === runId && (kind === undefined || artifact.kind === kind),
       )
       .map(clone);
   }
@@ -267,13 +300,121 @@ export class MemoryFactoryStore implements FactoryStore {
 
   async insertFeedback(input: NewFeedback): Promise<Feedback> {
     const now = new Date();
-    const row: Feedback = { id: randomUUID(), ...input, createdAt: now, updatedAt: now };
+    const row: Feedback = {
+      id: randomUUID(),
+      runId: input.runId,
+      gate: input.gate,
+      decision: input.decision,
+      comment: input.comment,
+      actor: input.actor,
+      specVersion: input.specVersion ?? null,
+      specSha256: input.specSha256 ?? null,
+      externalEventId: input.externalEventId ?? null,
+      createdAt: now,
+      updatedAt: now,
+    };
     this.feedback.push(row);
     return clone(row);
   }
 
   async listFeedback(runId: string): Promise<Feedback[]> {
     return this.feedback.filter((item) => item.runId === runId).map(clone);
+  }
+
+  async appendEvent(input: NewRunEvent): Promise<RunEvent> {
+    if (input.attempt !== undefined) {
+      const existing = this.events.find((event) => {
+        if (event.runId !== input.runId || event.eventType !== input.eventType) return false;
+        const payload = event.payload;
+        return (
+          typeof payload === 'object' &&
+          payload !== null &&
+          'attempt' in payload &&
+          (payload as { attempt?: number }).attempt === input.attempt
+        );
+      });
+      if (existing) return clone(existing);
+    }
+    return this.pushEvent({
+      runId: input.runId,
+      kind: input.kind,
+      eventType: input.eventType,
+      stage: input.stage,
+      fromState: input.fromState ?? null,
+      toState: input.toState ?? null,
+      payload: input.payload ?? {},
+      actor: input.actor,
+    });
+  }
+
+  async insertContextSnapshot(input: NewContextSnapshot): Promise<ContextSnapshot> {
+    const existing = this.snapshots.find(
+      (snapshot) =>
+        snapshot.runId === input.runId &&
+        snapshot.stage === input.stage &&
+        snapshot.attempt === input.attempt,
+    );
+    if (existing) return clone(existing);
+    const snapshot: ContextSnapshot = { id: randomUUID(), ...input, createdAt: new Date() };
+    this.snapshots.push(snapshot);
+    return clone(snapshot);
+  }
+
+  async listContextSnapshots(runId: string): Promise<ContextSnapshot[]> {
+    return this.snapshots.filter((snapshot) => snapshot.runId === runId).map(clone);
+  }
+
+  async insertProjectKnowledge(input: NewProjectKnowledge): Promise<ProjectKnowledge> {
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(input.slug)) {
+      throw new FactoryError('project knowledge slug is invalid');
+    }
+    if (input.content.length === 0 || input.content.length > 20_000) {
+      throw new FactoryError('project knowledge content is out of bounds');
+    }
+    if (input.title.trim().length === 0 || input.source.trim().length === 0) {
+      throw new FactoryError('project knowledge source is required');
+    }
+    const contentSha256 = sha256(input.content);
+    const sameSlug = this.knowledge.filter(
+      (item) => item.projectKey === input.projectKey && item.slug === input.slug,
+    );
+    const latest = [...sameSlug].sort((left, right) => right.version - left.version)[0];
+    if (latest && latest.contentSha256 === contentSha256) return clone(latest);
+    const row: ProjectKnowledge = {
+      id: randomUUID(),
+      projectKey: input.projectKey,
+      slug: input.slug,
+      version: (latest?.version ?? 0) + 1,
+      title: input.title,
+      source: input.source,
+      content: input.content,
+      contentSha256,
+      createdAt: new Date(),
+    };
+    this.knowledge.push(row);
+    return clone(row);
+  }
+
+  async listProjectKnowledge(projectKey: string): Promise<ProjectKnowledge[]> {
+    const latest = new Map<string, ProjectKnowledge>();
+    for (const item of this.knowledge) {
+      if (item.projectKey !== projectKey) continue;
+      const current = latest.get(item.slug);
+      if (!current || item.version > current.version) latest.set(item.slug, item);
+    }
+    return [...latest.values()].map(clone);
+  }
+
+  private pushEvent(input: Omit<RunEvent, 'id' | 'position' | 'createdAt'>): RunEvent {
+    this.position += 1;
+    const event: RunEvent = {
+      id: randomUUID(),
+      position: this.position,
+      createdAt: new Date(),
+      ...input,
+    };
+    this.events.push(event);
+    return clone(event);
   }
 }
 

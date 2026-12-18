@@ -7,6 +7,8 @@ export class FakeScm implements ScmPort {
   conflicts: string[] = [];
   diff: DiffStat = { files: [], patch: '' };
   pr: PullRequestRef | null = null;
+  body = '';
+  headSha: string | null = null;
   refusedBranch: string | null = null;
 
   async ensureWorkBranch(input: {
@@ -37,6 +39,12 @@ export class FakeScm implements ScmPort {
     return structuredClone(this.diff);
   }
 
+  async head(): Promise<string | null> {
+    const latest = this.commits.at(-1);
+    if (!latest) return this.headSha;
+    return latest.split(' ')[0] ?? this.headSha;
+  }
+
   async push(): Promise<void> {
     this.pushed = true;
   }
@@ -48,6 +56,7 @@ export class FakeScm implements ScmPort {
     title: string;
     body: string;
   }): Promise<PullRequestRef> {
+    this.body = input.body;
     if (this.pr && this.pr.state === 'open') {
       this.pr = { ...this.pr, created: false };
       return { ...this.pr };

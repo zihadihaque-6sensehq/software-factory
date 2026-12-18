@@ -58,6 +58,24 @@ describe('podman sandbox', () => {
     expect(maskSecrets('abcdef', ['abcd'])).toBe('[REDACTED]ef');
   });
 
+  it('lists source files and skips dependency directories', async () => {
+    const runner = new RecordingRunner((argv) => {
+      if (argv[1] === 'run') return ok('id');
+      if (argv.includes('find')) {
+        return ok('/workspace/src/main.ts\n/workspace/node_modules/left.js\n');
+      }
+      return ok();
+    });
+    const sandbox = new PodmanSandbox(runner);
+    await sandbox.start(start);
+    const files = await sandbox.listFiles('src/**/*.ts');
+    const find = runner.calls.find((call) => call.includes('find'))?.join(' ') ?? '';
+    expect(find).toContain('node_modules');
+    expect(find).toContain('-prune');
+    expect(files).toEqual(['src/main.ts']);
+    expect(await sandbox.listFiles('src/auth/*')).toEqual([]);
+  });
+
   it('removes orphaned sandboxes older than the ttl', async () => {
     const runner = new RecordingRunner((argv) => {
       if (argv.includes('ps')) {

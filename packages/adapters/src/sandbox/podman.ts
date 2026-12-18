@@ -1,4 +1,5 @@
 import {
+  globMatch,
   resolveSafePath,
   type ExecOptions,
   type ExecResult,
@@ -40,7 +41,7 @@ export class PodmanSandbox implements Sandbox {
       '--tmpfs',
       '/tmp:rw,noexec,nosuid,size=64m',
       '--tmpfs',
-      '/workspace:rw,exec,size=256m',
+      `/workspace:rw,exec,size=${opts.limits.diskMb}m`,
       '--pids-limit',
       String(opts.limits.pids),
       '--memory',
@@ -60,6 +61,28 @@ export class PodmanSandbox implements Sandbox {
     const started = await this.runner.run(argv, { timeoutMs: 60_000, maxOutputBytes: 20_000 });
     if (started.exitCode !== 0) {
       throw new Error(`sandbox start failed: ${maskSecrets(started.stderr, [this.token])}`);
+    }
+    if (opts.syncDir) {
+      const copied = await this.runner.run(
+        ['podman', 'cp', `${opts.syncDir}/.`, `${this.name}:/workspace`],
+        { timeoutMs: 120_000, maxOutputBytes: 20_000 },
+      );
+      if (copied.exitCode !== 0) {
+        throw new Error(`sandbox sync failed: ${maskSecrets(copied.stderr, [this.token])}`);
+      }
+      await this.runner.run(
+        ['podman', 'exec', '--user', '0', this.name, 'chown', '-R', '1000:1000', '/workspace'],
+        { timeoutMs: 60_000, maxOutputBytes: 20_000 },
+      );
+      const writable = await this.runner.run(
+        ['podman', 'exec', '--user', '0', this.name, 'chmod', '1777', '/workspace'],
+        { timeoutMs: 10_000, maxOutputBytes: 20_000 },
+      );
+      if (writable.exitCode !== 0) {
+        throw new Error(
+          `sandbox workspace is not writable: ${maskSecrets(writable.stderr, [this.token])}`,
+        );
+      }
     }
     this.started = true;
   }
@@ -105,16 +128,37 @@ export class PodmanSandbox implements Sandbox {
   }
 
   async listFiles(glob: string): Promise<string[]> {
-    const result = await this.exec(['sh', '-c', 'find /workspace -type f'], {
-      timeoutMs: 10_000,
-      maxOutputBytes: 1_000_000,
-    });
+    const result = await this.exec(
+      [
+        'find',
+        '/workspace',
+        '(',
+        '-name',
+        'node_modules',
+        '-o',
+        '-name',
+        '.git',
+        '-o',
+        '-name',
+        'dist',
+        '-o',
+        '-name',
+        'coverage',
+        ')',
+        '-prune',
+        '-o',
+        '-type',
+        'f',
+        '-print',
+      ],
+      { timeoutMs: 10_000, maxOutputBytes: 1_000_000 },
+    );
+    const pattern = glob.replace(/^\/workspace\//, '').replace(/^\.\//, '');
     return result.stdout
       .split('\n')
-      .map((line) => line.trim())
-      .filter(
-        (line) => line.length > 0 && (glob.length === 0 || line.includes(glob.replace('*', ''))),
-      );
+      .map((line) => line.trim().replace(/^\/workspace\//, ''))
+      .filter((line) => line.length > 0 && (pattern.length === 0 || globMatch(pattern, line)))
+      .slice(0, 200);
   }
 
   async destroy(): Promise<void> {

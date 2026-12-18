@@ -95,6 +95,14 @@ export class LocalGitScm implements ScmPort {
     return { files, patch };
   }
 
+  async head(): Promise<string | null> {
+    try {
+      return (await git(this.cwd, ['rev-parse', 'HEAD'])).trim();
+    } catch {
+      return null;
+    }
+  }
+
   async push(input: { branch: string }): Promise<void> {
     assertPushable(input.branch, 'main', ['main', 'master']);
     const remote = await git(this.cwd, ['ls-remote', '--heads', this.remote, input.branch]);

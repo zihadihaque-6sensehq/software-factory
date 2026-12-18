@@ -1,12 +1,17 @@
 import type {
   Artifact,
+  ContextSnapshot,
   Feedback,
   Issue,
   NewArtifact,
+  NewContextSnapshot,
   NewFeedback,
   NewIssue,
+  NewProjectKnowledge,
   NewRun,
+  NewRunEvent,
   NewWebhookEvent,
+  ProjectKnowledge,
   Run,
   RunEvent,
   TransitionWrite,
@@ -47,12 +52,19 @@ export interface FactoryStore {
 
   insertArtifact(input: NewArtifact): Promise<Artifact>;
   listArtifacts(issueId: string, kind?: Artifact['kind']): Promise<Artifact[]>;
+  listArtifactsByRun(runId: string, kind?: Artifact['kind']): Promise<Artifact[]>;
 
   recordWebhookEvent(input: NewWebhookEvent): Promise<{ inserted: boolean; event: WebhookEvent }>;
   markWebhookProcessed(id: string): Promise<void>;
 
   insertFeedback(input: NewFeedback): Promise<Feedback>;
   listFeedback(runId: string): Promise<Feedback[]>;
+
+  appendEvent(input: NewRunEvent): Promise<RunEvent>;
+  insertContextSnapshot(input: NewContextSnapshot): Promise<ContextSnapshot>;
+  listContextSnapshots(runId: string): Promise<ContextSnapshot[]>;
+  insertProjectKnowledge(input: NewProjectKnowledge): Promise<ProjectKnowledge>;
+  listProjectKnowledge(projectKey: string): Promise<ProjectKnowledge[]>;
 }
 
 export type { RunState };

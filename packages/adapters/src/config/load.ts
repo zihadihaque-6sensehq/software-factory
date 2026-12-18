@@ -81,7 +81,13 @@ export function doctorProbes(
         );
       }
     },
-    anthropic: async () => {
+    llm: async () => {
+      const provider = env.LLM_PROVIDER || 'anthropic';
+      if (provider === 'openai') {
+        if (!env.OPENAI_API_KEY) throw new Error('set OPENAI_API_KEY');
+        return;
+      }
+      if (provider !== 'anthropic') throw new Error('set LLM_PROVIDER to anthropic or openai');
       if (!env.ANTHROPIC_API_KEY) throw new Error('set ANTHROPIC_API_KEY');
     },
   };

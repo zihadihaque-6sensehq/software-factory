@@ -2,6 +2,7 @@ export interface SandboxStart {
   image: string;
   repoUrl: string;
   ref: string;
+  syncDir?: string;
   token?: string;
   limits: { cpus: number; memoryMb: number; pids: number; diskMb: number };
   network: 'none' | 'allowlist';

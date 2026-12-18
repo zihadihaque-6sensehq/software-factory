@@ -96,7 +96,8 @@ describe('postgres repositories', () => {
     ).rejects.toThrow();
     const current = await store.findRunById(run.id);
     expect(current?.state).toBe('RECEIVED');
-    expect(await store.listEvents(run.id)).toHaveLength(0);
+    const events = await store.listEvents(run.id);
+    expect(events.map((event) => event.kind)).toEqual(['run_created']);
   });
 
   it('rejects a transition whose from-state is stale', async () => {
@@ -120,9 +121,10 @@ describe('postgres repositories', () => {
       }),
     ).rejects.toBeInstanceOf(ConcurrentModificationError);
     const events = await store.listEvents(run.id);
-    expect(events).toHaveLength(1);
-    expect(events[0]?.fromState).toBe('RECEIVED');
-    expect(events[0]?.toState).toBe('INPUT_CHECK');
+    expect(events.map((event) => event.kind)).toEqual(['run_created', 'start']);
+    expect(events[1]?.fromState).toBe('RECEIVED');
+    expect(events[1]?.toState).toBe('INPUT_CHECK');
+    expect(events[1]?.eventType).toBe('STAGE_ENTERED');
   });
 
   it('records webhook idempotency, artifacts, feedback, locks, and stuck runs', async () => {

@@ -19,26 +19,39 @@ function workspace(ctx: ToolContext): WorkspaceContext {
   return ctx as unknown as WorkspaceContext;
 }
 
-const pathSchema = z.object({ path: z.string().min(1) }).strict();
+const pathSchema = z.object({ path: z.string().min(1) });
+
+function objectSchema(
+  properties: Record<string, Record<string, unknown>>,
+  required: string[],
+): Record<string, unknown> {
+  return { type: 'object', properties, required, additionalProperties: false };
+}
 
 export function workspaceTools(): Tool[] {
   return [
     {
       name: 'list_files',
-      description: 'List files under a relative path',
-      schema: z.object({ glob: z.string().min(1) }).strict(),
-      jsonSchema: { type: 'object', required: ['glob'] },
+      description: 'List files under a relative path. Argument: glob.',
+      schema: z.object({ glob: z.string().min(1) }),
+      jsonSchema: objectSchema(
+        { glob: { type: 'string', description: 'Relative glob, such as src/**/*.ts' } },
+        ['glob'],
+      ),
       async execute(args, ctx) {
         const { glob } = z.object({ glob: z.string() }).parse(args);
         const files = await workspace(ctx).sandbox.listFiles(glob);
-        return files.join('\n');
+        return files.length > 0 ? files.join('\n') : '(no files)';
       },
     },
     {
       name: 'read_file',
-      description: 'Read a file inside the workspace',
+      description: 'Read a file inside the workspace. Argument: path.',
       schema: pathSchema,
-      jsonSchema: { type: 'object', required: ['path'] },
+      jsonSchema: objectSchema(
+        { path: { type: 'string', description: 'Relative path inside the workspace' } },
+        ['path'],
+      ),
       async execute(args, ctx) {
         const { path: requested } = pathSchema.parse(args);
         const box = workspace(ctx);
@@ -48,9 +61,11 @@ export function workspaceTools(): Tool[] {
     },
     {
       name: 'search_code',
-      description: 'Search file contents for a string',
-      schema: z.object({ query: z.string().min(1) }).strict(),
-      jsonSchema: { type: 'object', required: ['query'] },
+      description: 'Search file contents for a string. Argument: query.',
+      schema: z.object({ query: z.string().min(1) }),
+      jsonSchema: objectSchema({ query: { type: 'string', description: 'Exact text to find' } }, [
+        'query',
+      ]),
       async execute(args, ctx) {
         const { query } = z.object({ query: z.string() }).parse(args);
         const box = workspace(ctx);
@@ -65,9 +80,15 @@ export function workspaceTools(): Tool[] {
     },
     {
       name: 'write_file',
-      description: 'Write a file inside allowed paths',
-      schema: z.object({ path: z.string().min(1), content: z.string() }).strict(),
-      jsonSchema: { type: 'object', required: ['path', 'content'] },
+      description: 'Write a file inside allowed paths. Arguments: path, content.',
+      schema: z.object({ path: z.string().min(1), content: z.string() }),
+      jsonSchema: objectSchema(
+        {
+          path: { type: 'string', description: 'Relative path, such as src/health.ts' },
+          content: { type: 'string', description: 'Full file contents' },
+        },
+        ['path', 'content'],
+      ),
       async execute(args, ctx) {
         const { path: requested, content } = z
           .object({ path: z.string(), content: z.string() })
@@ -82,8 +103,15 @@ export function workspaceTools(): Tool[] {
     {
       name: 'apply_patch',
       description: 'Replace one exact snippet in a file',
-      schema: z.object({ path: z.string(), oldText: z.string(), newText: z.string() }).strict(),
-      jsonSchema: { type: 'object', required: ['path', 'oldText', 'newText'] },
+      schema: z.object({ path: z.string(), oldText: z.string(), newText: z.string() }),
+      jsonSchema: objectSchema(
+        {
+          path: { type: 'string', description: 'Relative path' },
+          oldText: { type: 'string', description: 'Exact snippet to replace' },
+          newText: { type: 'string', description: 'Replacement snippet' },
+        },
+        ['path', 'oldText', 'newText'],
+      ),
       async execute(args, ctx) {
         const parsed = z
           .object({ path: z.string(), oldText: z.string(), newText: z.string() })
@@ -101,8 +129,13 @@ export function workspaceTools(): Tool[] {
     {
       name: 'run_command',
       description: 'Run an allowlisted command without a shell',
-      schema: z.object({ argv: z.array(z.string()).min(1) }).strict(),
-      jsonSchema: { type: 'object', required: ['argv'] },
+      schema: z.object({ argv: z.array(z.string()).min(1) }),
+      jsonSchema: objectSchema(
+        {
+          argv: { type: 'array', items: { type: 'string' }, description: 'Command and arguments' },
+        },
+        ['argv'],
+      ),
       async execute(args, ctx) {
         const { argv } = z.object({ argv: z.array(z.string()) }).parse(args);
         const box = workspace(ctx);
@@ -114,8 +147,8 @@ export function workspaceTools(): Tool[] {
     {
       name: 'git_diff',
       description: 'Show the git diff',
-      schema: z.object({}).strict(),
-      jsonSchema: { type: 'object' },
+      schema: z.object({}),
+      jsonSchema: objectSchema({}, []),
       async execute(_args, ctx) {
         const box = workspace(ctx);
         assertCommandAllowed(['git', 'diff'], box.commands);

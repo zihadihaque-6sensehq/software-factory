@@ -151,10 +151,29 @@ async function harness(description: string, script: LlmChatResponse[], budget = 
     baseBranch: 'main',
   });
   const run = await store.insertRun({ issueId: record.id, type: 'initial', budgetLimits: budget });
+  const sandbox = new FakeSandbox();
+  const scm = new FakeScm();
+  const writeFile = sandbox.writeFile.bind(sandbox);
+  sandbox.writeFile = async (file, content) => {
+    await writeFile(file, content);
+    const relative = file.replace(/^\/workspace\//, '');
+    scm.diff = {
+      files: [
+        {
+          path: relative,
+          additions: 1,
+          deletions: 0,
+          binary: false,
+          sizeBytes: content.byteLength,
+        },
+      ],
+      patch: `diff --git a/${relative} b/${relative}\n`,
+    };
+  };
   const ports: PipelinePorts = {
     llm: new Script(script),
-    sandbox: new FakeSandbox(),
-    scm: new FakeScm(),
+    sandbox,
+    scm,
     artifacts: new MemoryArtifactStore(),
     logger,
     modelStrong: 'strong',
@@ -174,10 +193,8 @@ const build = [
   call('write_file', { path: 'src/health.ts', content: 'export const ok = true\n' }),
   call('finish', { result: 'implemented REQ-001' }),
 ];
-const testPass = [
-  call('write_file', { path: 'test/health.test.ts', content: 'test("health", () => {})\n' }),
-  call('finish', { result: report }),
-];
+const testPass = [text(report)];
+const testFail = [text(failReport)];
 
 describe('pipeline', () => {
   it('runs the happy path through spec approval, build, test, ci, and a pull request', async () => {
@@ -195,6 +212,9 @@ describe('pipeline', () => {
       (await jira.getComments('PROJ-7')).some((comment) => comment.body.includes('spec_ready')),
     ).toBe(true);
     expect(await store.listArtifacts(run.issueId, 'spec')).toHaveLength(1);
+    expect((ports.scm as FakeScm).body).toContain('REQ-001');
+    expect((ports.scm as FakeScm).body).toContain('Spec sha256:');
+    expect((ports.scm as FakeScm).body).toContain('passed');
   });
 
   it('asks for information, escalates high risk, and stops injection before a pull request', async () => {
@@ -280,19 +300,7 @@ describe('pipeline', () => {
 
     const flaky = await harness(
       'Given the service is up, When called, Then it returns 200.',
-      [
-        inputOk,
-        text(spec),
-        ...build,
-        call('write_file', { path: 'test/health.test.ts', content: 'x' }),
-        call('finish', { result: failReport }),
-        ...build,
-        call('write_file', { path: 'test/health.test.ts', content: 'x' }),
-        call('finish', { result: failReport }),
-        ...build,
-        call('write_file', { path: 'test/health.test.ts', content: 'x' }),
-        call('finish', { result: failReport }),
-      ],
+      [inputOk, text(spec), ...build, ...testFail, ...build, ...testFail, ...build, ...testFail],
       { ...sampleBudget, maxAttempts: 3 },
     );
     let failed = await driveRun(flaky.run.id, {
@@ -362,18 +370,7 @@ describe('pipeline', () => {
   it('passes after two failing test rounds', async () => {
     const flaky = await harness(
       'Given the service is up, When a client calls /health, Then it returns 200.',
-      [
-        inputOk,
-        text(spec),
-        ...build,
-        call('write_file', { path: 'test/health.test.ts', content: 'x' }),
-        call('finish', { result: failReport }),
-        ...build,
-        call('write_file', { path: 'test/health.test.ts', content: 'x' }),
-        call('finish', { result: failReport }),
-        ...build,
-        ...testPass,
-      ],
+      [inputOk, text(spec), ...build, ...testFail, ...build, ...testFail, ...build, ...testPass],
     );
     let current = await driveRun(flaky.run.id, {
       ...flaky.ports,

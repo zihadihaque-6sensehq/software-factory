@@ -2,33 +2,51 @@ import {
   ActiveRunExistsError,
   ConcurrentModificationError,
   DuplicateIssueError,
+  FactoryError,
   NotFoundError,
   RUNNING_STATES,
   TERMINAL_STATES,
   attemptCountsSchema,
   budgetLimitsSchema,
+  canonicalEvent,
   isTerminal,
+  sha256,
   issueStatusSchema,
   runStateSchema,
   runTypeSchema,
   type Artifact,
+  type ContextSnapshot,
   type FactoryStore,
   type Feedback,
   type Issue,
   type IssuePatch,
   type NewArtifact,
+  type NewContextSnapshot,
   type NewFeedback,
   type NewIssue,
+  type NewProjectKnowledge,
   type NewRun,
+  type NewRunEvent,
   type NewWebhookEvent,
+  type ProjectKnowledge,
   type Run,
   type RunEvent,
   type TransitionWrite,
   type WebhookEvent,
 } from '@factory/core';
-import { and, eq, gte, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import type { FactoryDb } from './client.js';
-import { artifacts, feedback, issues, runEvents, runs, webhookEvents } from './schema.js';
+import {
+  artifacts,
+  contextSnapshots,
+  feedback,
+  issues,
+  projectKnowledge,
+  projectKnowledgeVersions,
+  runEvents,
+  runs,
+  webhookEvents,
+} from './schema.js';
 
 type IssueRow = typeof issues.$inferSelect;
 type RunRow = typeof runs.$inferSelect;
@@ -103,6 +121,9 @@ function mapEvent(row: EventRow): RunEvent {
     id: row.id,
     runId: row.runId,
     kind: row.kind,
+    eventType: row.eventType,
+    stage: row.stage,
+    position: Number(row.position),
     fromState: row.fromState === null ? null : runStateSchema.parse(row.fromState),
     toState: row.toState === null ? null : runStateSchema.parse(row.toState),
     payload: row.payload,
@@ -147,6 +168,9 @@ function mapFeedback(row: FeedbackRow): Feedback {
     decision: row.decision as Feedback['decision'],
     comment: row.comment,
     actor: row.actor,
+    specVersion: row.specVersion,
+    specSha256: row.specSha256,
+    externalEventId: row.externalEventId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -202,22 +226,34 @@ export class DrizzleFactoryStore implements FactoryStore {
 
   async insertRun(input: NewRun): Promise<Run> {
     try {
-      const rows = await this.db
-        .insert(runs)
-        .values({
-          issueId: input.issueId,
-          parentRunId: input.parentRunId ?? null,
-          type: input.type,
-          state: input.state ?? 'RECEIVED',
-          stateReason: input.stateReason ?? null,
-          budgetLimits: input.budgetLimits,
-          triggerEventId: input.triggerEventId ?? null,
-          startedAt: new Date(),
-        })
-        .returning();
-      const row = rows[0];
-      if (!row) throw new Error('insert run returned no row');
-      return mapRun(row);
+      return await this.db.transaction(async (tx) => {
+        const rows = await tx
+          .insert(runs)
+          .values({
+            issueId: input.issueId,
+            parentRunId: input.parentRunId ?? null,
+            type: input.type,
+            state: input.state ?? 'RECEIVED',
+            stateReason: input.stateReason ?? null,
+            budgetLimits: input.budgetLimits,
+            triggerEventId: input.triggerEventId ?? null,
+            startedAt: new Date(),
+          })
+          .returning();
+        const row = rows[0];
+        if (!row) throw new Error('insert run returned no row');
+        await tx.insert(runEvents).values({
+          runId: row.id,
+          kind: 'run_created',
+          eventType: 'RUN_CREATED',
+          stage: 'RECEIVED',
+          fromState: null,
+          toState: row.state,
+          payload: { type: row.type, parentRunId: row.parentRunId },
+          actor: 'system',
+        });
+        return mapRun(row);
+      });
     } catch (error) {
       if (isConstraint(error, 'runs_one_active_per_issue')) {
         throw new ActiveRunExistsError(input.issueId);
@@ -355,9 +391,12 @@ export class DrizzleFactoryStore implements FactoryStore {
         .returning();
       const row = rows[0];
       if (!row) throw new ConcurrentModificationError(input.runId);
+      const named = canonicalEvent(input.kind, input.payload);
       await tx.insert(runEvents).values({
         runId: input.runId,
         kind: input.kind,
+        eventType: input.eventType ?? named.eventType,
+        stage: input.stage ?? named.stage,
         fromState: input.fromState,
         toState: input.toState,
         payload: input.payload ?? {},
@@ -368,7 +407,11 @@ export class DrizzleFactoryStore implements FactoryStore {
   }
 
   async listEvents(runId: string): Promise<RunEvent[]> {
-    const rows = await this.db.select().from(runEvents).where(eq(runEvents.runId, runId));
+    const rows = await this.db
+      .select()
+      .from(runEvents)
+      .where(eq(runEvents.runId, runId))
+      .orderBy(asc(runEvents.position));
     return rows.map(mapEvent);
   }
 
@@ -383,6 +426,14 @@ export class DrizzleFactoryStore implements FactoryStore {
     const where = kind
       ? and(eq(artifacts.issueId, issueId), eq(artifacts.kind, kind))
       : eq(artifacts.issueId, issueId);
+    const rows = await this.db.select().from(artifacts).where(where);
+    return rows.map(mapArtifact);
+  }
+
+  async listArtifactsByRun(runId: string, kind?: Artifact['kind']): Promise<Artifact[]> {
+    const where = kind
+      ? and(eq(artifacts.runId, runId), eq(artifacts.kind, kind))
+      : eq(artifacts.runId, runId);
     const rows = await this.db.select().from(artifacts).where(where);
     return rows.map(mapArtifact);
   }
@@ -434,4 +485,201 @@ export class DrizzleFactoryStore implements FactoryStore {
     const rows = await this.db.select().from(feedback).where(eq(feedback.runId, runId));
     return rows.map(mapFeedback);
   }
+
+  async appendEvent(input: NewRunEvent): Promise<RunEvent> {
+    if (input.attempt !== undefined) {
+      const existing = await this.listEvents(input.runId);
+      const match = existing.find((event) => {
+        if (event.eventType !== input.eventType) return false;
+        const payload = event.payload;
+        return (
+          typeof payload === 'object' &&
+          payload !== null &&
+          'attempt' in payload &&
+          (payload as { attempt?: number }).attempt === input.attempt
+        );
+      });
+      if (match) return match;
+    }
+    const rows = await this.db
+      .insert(runEvents)
+      .values({
+        runId: input.runId,
+        kind: input.kind,
+        eventType: input.eventType,
+        stage: input.stage,
+        fromState: input.fromState ?? null,
+        toState: input.toState ?? null,
+        payload: input.payload ?? {},
+        actor: input.actor,
+      })
+      .returning();
+    const row = rows[0];
+    if (!row) throw new Error('append event returned no row');
+    return mapEvent(row);
+  }
+
+  async insertContextSnapshot(input: NewContextSnapshot): Promise<ContextSnapshot> {
+    const inserted = await this.db
+      .insert(contextSnapshots)
+      .values({
+        runId: input.runId,
+        issueId: input.issueId,
+        stage: input.stage,
+        attempt: input.attempt,
+        inputArtifactIds: input.inputArtifactIds,
+        specVersion: input.specVersion,
+        specSha256: input.specSha256,
+        repositoryCommit: input.repositoryCommit,
+        knowledgeVersion: input.knowledgeVersion,
+        promptVersion: input.promptVersion,
+        model: input.model,
+        modelConfig: input.modelConfig,
+      })
+      .onConflictDoNothing({
+        target: [contextSnapshots.runId, contextSnapshots.stage, contextSnapshots.attempt],
+      })
+      .returning();
+    const created = inserted[0];
+    if (created) return mapSnapshot(created);
+    const rows = await this.db
+      .select()
+      .from(contextSnapshots)
+      .where(
+        and(
+          eq(contextSnapshots.runId, input.runId),
+          eq(contextSnapshots.stage, input.stage),
+          eq(contextSnapshots.attempt, input.attempt),
+        ),
+      )
+      .limit(1);
+    const row = rows[0];
+    if (!row) throw new Error('context snapshot conflict but row missing');
+    return mapSnapshot(row);
+  }
+
+  async listContextSnapshots(runId: string): Promise<ContextSnapshot[]> {
+    const rows = await this.db
+      .select()
+      .from(contextSnapshots)
+      .where(eq(contextSnapshots.runId, runId))
+      .orderBy(asc(contextSnapshots.createdAt));
+    return rows.map(mapSnapshot);
+  }
+
+  async insertProjectKnowledge(input: NewProjectKnowledge): Promise<ProjectKnowledge> {
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(input.slug)) {
+      throw new FactoryError('project knowledge slug is invalid');
+    }
+    if (input.content.length === 0 || input.content.length > 20_000) {
+      throw new FactoryError('project knowledge content is out of bounds');
+    }
+    if (input.title.trim().length === 0 || input.source.trim().length === 0) {
+      throw new FactoryError('project knowledge source is required');
+    }
+    const contentSha256 = sha256(input.content);
+    return this.db.transaction(async (tx) => {
+      const found = await tx
+        .select()
+        .from(projectKnowledge)
+        .where(
+          and(
+            eq(projectKnowledge.projectKey, input.projectKey),
+            eq(projectKnowledge.slug, input.slug),
+          ),
+        )
+        .limit(1);
+      const parent =
+        found[0] ??
+        (
+          await tx
+            .insert(projectKnowledge)
+            .values({
+              projectKey: input.projectKey,
+              slug: input.slug,
+              source: input.source,
+            })
+            .returning()
+        )[0];
+      if (!parent) throw new Error('insert project knowledge returned no row');
+      const versions = await tx
+        .select()
+        .from(projectKnowledgeVersions)
+        .where(eq(projectKnowledgeVersions.knowledgeId, parent.id))
+        .orderBy(desc(projectKnowledgeVersions.version))
+        .limit(1);
+      const latest = versions[0];
+      if (latest && latest.contentSha256 === contentSha256) {
+        return mapKnowledge(parent, latest);
+      }
+      const inserted = await tx
+        .insert(projectKnowledgeVersions)
+        .values({
+          knowledgeId: parent.id,
+          version: (latest?.version ?? 0) + 1,
+          title: input.title,
+          content: input.content,
+          contentSha256,
+        })
+        .returning();
+      const version = inserted[0];
+      if (!version) throw new Error('insert project knowledge version returned no row');
+      return mapKnowledge(parent, version);
+    });
+  }
+
+  async listProjectKnowledge(projectKey: string): Promise<ProjectKnowledge[]> {
+    const parents = await this.db
+      .select()
+      .from(projectKnowledge)
+      .where(eq(projectKnowledge.projectKey, projectKey));
+    const items: ProjectKnowledge[] = [];
+    for (const parent of parents) {
+      const versions = await this.db
+        .select()
+        .from(projectKnowledgeVersions)
+        .where(eq(projectKnowledgeVersions.knowledgeId, parent.id))
+        .orderBy(desc(projectKnowledgeVersions.version))
+        .limit(1);
+      const latest = versions[0];
+      if (latest) items.push(mapKnowledge(parent, latest));
+    }
+    return items;
+  }
+}
+
+function mapSnapshot(row: typeof contextSnapshots.$inferSelect): ContextSnapshot {
+  return {
+    id: row.id,
+    runId: row.runId,
+    issueId: row.issueId,
+    stage: row.stage,
+    attempt: row.attempt,
+    inputArtifactIds: row.inputArtifactIds,
+    specVersion: row.specVersion,
+    specSha256: row.specSha256,
+    repositoryCommit: row.repositoryCommit,
+    knowledgeVersion: row.knowledgeVersion,
+    promptVersion: row.promptVersion,
+    model: row.model,
+    modelConfig: row.modelConfig,
+    createdAt: row.createdAt,
+  };
+}
+
+function mapKnowledge(
+  parent: typeof projectKnowledge.$inferSelect,
+  version: typeof projectKnowledgeVersions.$inferSelect,
+): ProjectKnowledge {
+  return {
+    id: version.id,
+    projectKey: parent.projectKey,
+    slug: parent.slug,
+    version: version.version,
+    title: version.title,
+    source: parent.source,
+    content: version.content,
+    contentSha256: version.contentSha256,
+    createdAt: version.createdAt,
+  };
 }

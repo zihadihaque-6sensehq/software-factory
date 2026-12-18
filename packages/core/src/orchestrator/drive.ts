@@ -1,6 +1,8 @@
+import { sha256 } from '../context/hash.js';
+import { openStage } from '../context/open.js';
 import { isTerminal, isWaitState } from '../domain/states.js';
+import type { Artifact, Run } from '../domain/types.js';
 import type { FactoryStore } from '../ports/repository.js';
-import type { Run } from '../domain/types.js';
 import { commentMarker, upsertMarkedComment, type JiraPort } from '../ports/jira.js';
 import { stageFor, type PipelinePorts, type SavedArtifact } from '../stages/pipeline.js';
 import { transition, type TransitionEvent } from './transition.js';
@@ -60,43 +62,53 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
     const needsSandbox =
       run.state === 'BUILD_RUNNING' || run.state === 'TEST_RUNNING' || run.state === 'CI_RUNNING';
     const repo = deps.project.repos[0];
-    if (needsSandbox) {
+    const opened = await openStage(run, {
+      store: deps.store,
+      artifacts: deps.artifacts,
+      project: deps.project,
+      issueKey: deps.issue.key,
+      scm: deps.scm,
+      modelStrong: deps.modelStrong,
+      modelCheap: deps.modelCheap,
+    });
+    if (needsSandbox && !opened.block) {
       await deps.sandbox.start({
         image: repo?.sandbox_image ?? 'factory-sandbox:node22',
         repoUrl: `https://github.com/${repo?.repo ?? 'org/repo'}.git`,
         ref: repo?.base_branch ?? 'main',
-        limits: { cpus: 1, memoryMb: 256, pids: 64, diskMb: 256 },
+        limits: { cpus: 1, memoryMb: 1024, pids: 256, diskMb: 1536 },
+        ...(deps.workspaceDir ? { syncDir: deps.workspaceDir } : {}),
         network: 'none',
         labels: { runId: run.id, stage: run.state, createdAt: new Date().toISOString() },
       });
     }
     let outcome;
     try {
-      outcome = await stageFor(run, deps);
+      outcome = opened.block
+        ? {
+            event: {
+              type: opened.block.type,
+              actor: 'system' as const,
+              reason: opened.block.reason,
+            },
+            artifacts: [],
+          }
+        : await stageFor(run, { ...deps, context: opened.context });
     } finally {
-      if (needsSandbox) await deps.sandbox.destroy();
+      if (needsSandbox && !opened.block) await deps.sandbox.destroy();
     }
+    const saved: Array<{ kind: string; version: number; sha256: string }> = [];
     for (const artifact of outcome.artifacts) {
-      const ref = await deps.artifacts.put({
-        issueKey: deps.issue.key,
-        runId: run.id,
-        kind: artifact.kind,
-        version: artifact.version,
-        ext: artifact.ext,
-        content: Buffer.from(artifact.content),
-      });
-      await deps.store.insertArtifact({
-        runId: run.id,
-        issueId: run.issueId,
-        kind: artifact.kind,
-        version: artifact.version,
-        storagePath: ref.storagePath,
-        sha256: ref.sha256,
-        sizeBytes: ref.sizeBytes,
-      });
+      const row = await persistArtifact(run, artifact, deps);
+      if (!row) continue;
+      saved.push({ kind: row.kind, version: row.version, sha256: row.sha256 });
+      if (row.kind === 'spec') {
+        await deps.store.updateIssue(run.issueId, { currentSpecVersion: row.version });
+      }
     }
     const event = withAttempt(run, outcome.event);
     const attemptCounts = { ...run.attemptCounts };
+    if (run.state === 'INPUT_CHECK') attemptCounts.input = (run.attemptCounts.input ?? 0) + 1;
     if (run.state === 'SPEC_RUNNING') attemptCounts.spec = (run.attemptCounts.spec ?? 0) + 1;
     if (run.state === 'BUILD_RUNNING') {
       attemptCounts.buildGeneration = (run.attemptCounts.buildGeneration ?? 0) + 1;
@@ -104,15 +116,62 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
     if (event.type === 'tests_failed' || event.type === 'ci_failed') {
       attemptCounts.build = (run.attemptCounts.build ?? 0) + 1;
     }
-    const moved = await transition(run, event, {
-      async commitTransition(input) {
-        return deps.store.commitTransition({ ...input, patch: { attemptCounts } });
+    const moved = await transition(
+      run,
+      { ...event, payload: { ...(event.payload ?? {}), artifacts: saved } },
+      {
+        async commitTransition(input) {
+          return deps.store.commitTransition({ ...input, patch: { attemptCounts } });
+        },
       },
-    });
+    );
     await applyEffects(moved.run, moved.sideEffects, deps);
     run = moved.run;
   }
   return run;
+}
+
+async function persistArtifact(
+  run: Run,
+  artifact: SavedArtifact,
+  deps: DriveDeps,
+): Promise<Artifact | null> {
+  const content = Buffer.from(artifact.content);
+  const hash = sha256(content);
+  const existing = await deps.store.listArtifactsByRun(run.id, artifact.kind);
+  const same = existing.find((item) => item.version === artifact.version);
+  if (same?.sha256 === hash) return same;
+  const version = same
+    ? existing.reduce((max, item) => Math.max(max, item.version), 0) + 1
+    : artifact.version;
+  try {
+    const ref = await deps.artifacts.put({
+      issueKey: deps.issue.key,
+      runId: run.id,
+      kind: artifact.kind,
+      version,
+      ext: artifact.ext,
+      content,
+    });
+    return await deps.store.insertArtifact({
+      runId: run.id,
+      issueId: run.issueId,
+      kind: artifact.kind,
+      version,
+      storagePath: ref.storagePath,
+      sha256: ref.sha256,
+      sizeBytes: ref.sizeBytes,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('immutable')) {
+      return (
+        (await deps.store.listArtifactsByRun(run.id, artifact.kind)).find(
+          (item) => item.version === version && item.sha256 === hash,
+        ) ?? null
+      );
+    }
+    throw error;
+  }
 }
 
 async function applyEffects(

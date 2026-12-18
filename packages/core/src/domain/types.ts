@@ -69,6 +69,9 @@ export interface RunEvent {
   id: string;
   runId: string;
   kind: string;
+  eventType: string | null;
+  stage: string | null;
+  position: number;
   fromState: RunState | null;
   toState: RunState | null;
   payload: unknown;
@@ -107,6 +110,9 @@ export interface Feedback {
   decision: FeedbackDecision;
   comment: string;
   actor: string;
+  specVersion: number | null;
+  specSha256: string | null;
+  externalEventId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -137,6 +143,8 @@ export interface TransitionWrite {
   stateReason?: string | null;
   actor: string;
   kind: string;
+  eventType?: string | null;
+  stage?: string | null;
   payload?: unknown;
   patch?: Partial<
     Pick<
@@ -174,6 +182,73 @@ export interface NewFeedback {
   decision: FeedbackDecision;
   comment: string;
   actor: string;
+  specVersion?: number | null;
+  specSha256?: string | null;
+  externalEventId?: string | null;
+}
+
+export interface NewRunEvent {
+  runId: string;
+  kind: string;
+  eventType: string;
+  stage: string | null;
+  actor: string;
+  fromState?: RunState | null;
+  toState?: RunState | null;
+  payload?: unknown;
+  attempt?: number;
+}
+
+export interface ContextSnapshot {
+  id: string;
+  runId: string;
+  issueId: string;
+  stage: string;
+  attempt: number;
+  inputArtifactIds: string[];
+  specVersion: number | null;
+  specSha256: string | null;
+  repositoryCommit: string | null;
+  knowledgeVersion: string | null;
+  promptVersion: string;
+  model: string | null;
+  modelConfig: Record<string, unknown>;
+  createdAt: Date;
+}
+
+export interface NewContextSnapshot {
+  runId: string;
+  issueId: string;
+  stage: string;
+  attempt: number;
+  inputArtifactIds: string[];
+  specVersion: number | null;
+  specSha256: string | null;
+  repositoryCommit: string | null;
+  knowledgeVersion: string | null;
+  promptVersion: string;
+  model: string | null;
+  modelConfig: Record<string, unknown>;
+}
+
+export interface ProjectKnowledge {
+  id: string;
+  projectKey: string;
+  slug: string;
+  version: number;
+  title: string;
+  source: string;
+  content: string;
+  contentSha256: string;
+  createdAt: Date;
+}
+
+export interface NewProjectKnowledge {
+  projectKey: string;
+  slug: string;
+  title: string;
+  source: string;
+  content: string;
 }
 
 export const issueStatusParse = issueStatusSchema;

@@ -16,11 +16,13 @@ export function truncateMiddle(
   };
 }
 
-export function compactMessages(messages: LlmMessage[], keep = 6): LlmMessage[] {
+export function compactMessages(messages: LlmMessage[], keep = 40): LlmMessage[] {
   if (messages.length <= keep + 1) return messages;
   const task = messages[0];
   if (!task) return messages;
-  const recent = messages.slice(-keep);
+  let start = Math.max(1, messages.length - keep);
+  while (start > 1 && messages[start]?.toolCallId) start -= 1;
+  const recent = messages.slice(start);
   const omitted = messages.length - 1 - recent.length;
   return [
     task,

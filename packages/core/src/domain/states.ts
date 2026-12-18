@@ -69,9 +69,11 @@ export type RunType = z.infer<typeof runTypeSchema>;
 
 export const ARTIFACT_KINDS = [
   'srs',
+  'input_report',
   'spec',
   'tests',
   'test_report',
+  'ci_report',
   'summary',
   'diff',
   'transcript',

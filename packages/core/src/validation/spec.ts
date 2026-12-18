@@ -10,16 +10,42 @@ const SECTIONS = [
   'Open Questions',
 ] as const;
 
-export const inputCheckSchema = z
-  .object({
-    sufficient: z.boolean(),
-    missing: z.array(z.string()),
-    questions: z.array(z.string()),
-    risk: z.enum(['low', 'medium', 'high']),
-  })
-  .strict();
+export const inputCheckSchema = z.object({
+  sufficient: z.boolean(),
+  missing: z.array(z.string()),
+  questions: z.array(z.string()),
+  risk: z.enum(['low', 'medium', 'high']),
+});
 
 export type InputCheckOutput = z.infer<typeof inputCheckSchema>;
+
+function jsonObject(text: string): unknown {
+  const withoutFence = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '');
+  const start = withoutFence.indexOf('{');
+  const end = withoutFence.lastIndexOf('}');
+  const body = start >= 0 && end > start ? withoutFence.slice(start, end + 1) : withoutFence;
+  return JSON.parse(body) as unknown;
+}
+
+export function parseInputCheck(
+  text: string,
+): { ok: true; data: InputCheckOutput } | { ok: false; reason: string } {
+  let value: unknown;
+  try {
+    value = jsonObject(text);
+  } catch {
+    return { ok: false, reason: 'invalid input-check json' };
+  }
+  if (value && typeof value === 'object' && 'risk' in value && typeof value.risk === 'string') {
+    value = { ...value, risk: value.risk.toLowerCase() };
+  }
+  const parsed = inputCheckSchema.safeParse(value);
+  if (!parsed.success) return { ok: false, reason: 'invalid input-check output' };
+  return { ok: true, data: parsed.data };
+}
 
 export const testReportSchema = z
   .object({
@@ -39,6 +65,40 @@ export const testReportSchema = z
   .strict();
 
 export type TestReport = z.infer<typeof testReportSchema>;
+
+export function parseTestReport(
+  text: string,
+): { ok: true; data: TestReport } | { ok: false; reason: string } {
+  let value: unknown;
+  try {
+    value = jsonObject(text);
+  } catch {
+    return { ok: false, reason: 'invalid test report json' };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, reason: 'invalid test report' };
+  }
+  const record = value as Record<string, unknown>;
+  const results = Array.isArray(record.results)
+    ? record.results.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+        const row = item as Record<string, unknown>;
+        return {
+          requirementId: row.requirementId,
+          criterion: row.criterion,
+          tests: row.tests,
+          result: typeof row.result === 'string' ? row.result.toLowerCase() : row.result,
+        };
+      })
+    : record.results;
+  const parsed = testReportSchema.safeParse({
+    results,
+    summary: record.summary,
+    ...(typeof record.specIssue === 'boolean' ? { specIssue: record.specIssue } : {}),
+  });
+  if (!parsed.success) return { ok: false, reason: 'invalid test report' };
+  return { ok: true, data: parsed.data };
+}
 
 export interface SpecValidation {
   ok: boolean;
@@ -68,7 +128,8 @@ export function validateSpec(markdown: string, maxChars = 100_000): SpecValidati
     seen.add(id);
     const block = markdown.split(`### ${id}`)[1] ?? '';
     const untilNext = block.split(/^###\s+REQ-/m)[0] ?? '';
-    if (!/Given .+ When .+ Then .+/s.test(untilNext)) {
+    const plain = untilNext.replace(/[*_`]/g, '');
+    if (!/Given\b[\s\S]+?\bWhen\b[\s\S]+?\bThen\b/.test(plain)) {
       errors.push(`${id} needs a Given/When/Then acceptance criterion`);
     }
   }

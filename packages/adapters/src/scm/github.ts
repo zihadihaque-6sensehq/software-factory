@@ -98,6 +98,10 @@ export class GithubScm implements ScmPort {
     return this.git.diffStat(input);
   }
 
+  head() {
+    return this.git.head();
+  }
+
   push(input: Parameters<ScmPort['push']>[0]) {
     return this.git.push(input);
   }

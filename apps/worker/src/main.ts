@@ -6,7 +6,7 @@ import {
   PinoLogger,
   PodmanSandbox,
   PromMetrics,
-  createAnthropicClient,
+  createLlmClient,
   createBullQueue,
   createDb,
   createGithub,
@@ -35,7 +35,7 @@ const { db } = createDb(env.DATABASE_URL);
 const store = new DrizzleFactoryStore(db);
 const logger = PinoLogger.create();
 const metrics = new PromMetrics();
-const llm = createAnthropicClient(env.ANTHROPIC_API_KEY ?? '');
+const llm = createLlmClient(env);
 const jira = new JiraClient({
   baseUrl: env.JIRA_BASE_URL ?? '',
   email: env.JIRA_BOT_EMAIL ?? '',
@@ -92,7 +92,10 @@ const worker = startFactoryWorker(env.REDIS_URL, {
       store,
       jira,
       statuses: project.statuses,
-      secretValues: [env.ANTHROPIC_API_KEY ?? '', token].filter((value) => value.length >= 8),
+      workspaceDir: path.join(workRoot, issue.jiraKey),
+      secretValues: [env.ANTHROPIC_API_KEY ?? '', env.OPENAI_API_KEY ?? '', token].filter(
+        (value) => value.length >= 8,
+      ),
     });
   },
 });

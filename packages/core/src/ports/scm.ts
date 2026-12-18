@@ -31,6 +31,7 @@ export interface ScmPort {
   }): Promise<string | null>;
   integrateBase(input: { baseBranch: string }): Promise<{ conflicts: string[] }>;
   diffStat(input: { baseBranch: string }): Promise<DiffStat>;
+  head(): Promise<string | null>;
   push(input: { branch: string }): Promise<void>;
   openOrUpdatePullRequest(input: {
     repo: string;

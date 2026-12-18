@@ -6,7 +6,7 @@ describe('config loading', () => {
   it('reads the example project and pricing files', async () => {
     const projects = await loadProjects('config/projects.yaml');
     const prices = await loadPricing('config/pricing.yaml');
-    expect(projects.projects.PROJ?.repos[0]?.repo).toBe('org/backend');
+    expect(projects.projects.PROJ?.repos[0]?.repo).toBe('zihadihaque-6sensehq/demo-service');
     expect(prices['example-strong']?.outputPerMillion).toBe(15);
   });
 

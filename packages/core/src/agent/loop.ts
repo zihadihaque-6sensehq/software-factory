@@ -44,6 +44,27 @@ export interface RunAgentConfig {
   maxOutputChars?: number;
 }
 
+function normalizeArguments(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const record = { ...(value as Record<string, unknown>) };
+  if (record.path === undefined) {
+    const alias = record.file_path ?? record.filepath ?? record.filePath;
+    if (typeof alias === 'string') record.path = alias;
+  }
+  if (record.content === undefined) {
+    const alias = record.file_content ?? record.contents;
+    if (typeof alias === 'string') record.content = alias;
+  }
+  if (
+    record.glob === undefined &&
+    typeof record.path === 'string' &&
+    record.content === undefined
+  ) {
+    record.glob = record.path;
+  }
+  return record;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown error';
 }
@@ -147,12 +168,29 @@ export async function runAgent(cfg: RunAgentConfig): Promise<AgentResult> {
     }
     if (response.toolCalls.length === 0) return result('done', text, messages, cfg.budget);
 
+    const batch = new Map<string, { done: boolean; malformed: boolean; text: string }>();
     for (const call of response.toolCalls) {
       const signature = `${call.name}:${stableJson(call.arguments)}`;
-      const seen = (repeats.get(signature) ?? 0) + 1;
-      repeats.set(signature, seen);
-      if (seen >= 3) return result('error', text, messages, cfg.budget, 'loop_detected');
-      const output = await executeCall(call, cfg);
+      let output = batch.get(signature);
+      if (!output) {
+        const seen = (repeats.get(signature) ?? 0) + 1;
+        repeats.set(signature, seen);
+        if (seen >= 3) {
+          return result(
+            'error',
+            text,
+            messages,
+            cfg.budget,
+            `loop_detected:${call.name} ${stableJson(call.arguments).slice(0, 180)}`,
+          );
+        }
+        output = await executeCall(call, cfg);
+        batch.set(signature, output);
+        cfg.logger.info(
+          { tool: call.name, args: stableJson(call.arguments).slice(0, 180) },
+          'tool call',
+        );
+      }
       if (output.done) return result('done', output.text, messages, cfg.budget);
       if (output.malformed) {
         malformed += 1;
@@ -185,7 +223,7 @@ async function executeCall(
   }
   const tool = cfg.tools.find((item) => item.name === call.name);
   if (!tool) return { done: false, malformed: true, text: `unknown tool ${call.name}` };
-  const parsed = tool.schema.safeParse(call.arguments);
+  const parsed = tool.schema.safeParse(normalizeArguments(call.arguments));
   if (!parsed.success) {
     return {
       done: false,

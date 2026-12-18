@@ -8,4 +8,6 @@ A run stuck in a `*_RUNNING` state with an expired lock is queued again by the s
 
 Gate reminders use `gate_reminder_days`. After `gate_stale_days` the run becomes `STALE`. `STALE` is still the active run and does not approve anything by itself. A later human event can resume it.
 
+A restarted worker reads the run state and rebuilds the stage context from artifacts. Context snapshots and `BUILD_STARTED` / `TEST_STARTED` events are not inserted again for the same attempt. A build still does not start unless `feedback` has an approval whose specification version and sha256 match the latest `spec` artifact. Project knowledge is read with `listProjectKnowledge(projectKey)` and is not shared across Jira projects.
+
 If doctor fails after a config change, the process exits before it listens. Read the `FAIL` line, set the value, and start again.
