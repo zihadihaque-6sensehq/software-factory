@@ -10,8 +10,8 @@ pipeline {
     GHCR_USER = '6sense-technologies'
     GHCR_REPO = 'software-factory'
     DEPLOY_SSH = 'jenkins-deploy@95.216.144.222'
-    // Fill both before the first deploy. test -> Preview, main/master -> Production.
-    DEPLOY_URL_PROD = ''
+    // test -> Preview, main/master -> Production.
+    DEPLOY_URL_PROD = 'https://factory.6sensehq.com'
     DEPLOY_URL_TEST = ''
     INFISICAL_SECRET_PATH = '/software-factory'
     IMAGE_TAG = 'pending'
